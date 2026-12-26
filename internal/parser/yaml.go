@@ -17,11 +17,6 @@ const (
 	yamlTagStr   = "!!str"
 	yamlTagInt   = "!!int"
 	yamlTagFloat = "!!float"
-
-	errYAMLUnmarshal      = "yaml unmarshal: %w"
-	errExpectedMapping    = "expected mapping node, got %v"
-	errYAMLKeyContext     = "key %q: %w"
-	errUnsupportedYAMLNod = "unsupported YAML node kind: %v"
 )
 
 type YAMLParser struct{}
@@ -33,7 +28,7 @@ func NewYAMLParser() *YAMLParser {
 func (p *YAMLParser) Parse(raw []byte) (*ir.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf(errYAMLUnmarshal, err)
+		return nil, fmt.Errorf("yaml unmarshal: %w", err)
 	}
 
 	rootIr := &ir.Node{
@@ -51,7 +46,7 @@ func (p *YAMLParser) Parse(raw []byte) (*ir.Node, error) {
 	}
 
 	if top.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf(errExpectedMapping, top.Kind)
+		return nil, fmt.Errorf("expected mapping node, got %v", top.Kind)
 	}
 
 	children, err := parseMapping(top)
@@ -71,7 +66,7 @@ func parseMapping(mapNode *yaml.Node) ([]*ir.Node, error) {
 
 		val, err := parseValue(valNode)
 		if err != nil {
-			return nil, fmt.Errorf(errYAMLKeyContext, keyNode.Value, err)
+			return nil, fmt.Errorf("key %q: %w", keyNode.Value, err)
 		}
 
 		doc, req, sec := extractComment(keyNode.HeadComment, keyNode.LineComment, valNode.LineComment)
@@ -105,7 +100,7 @@ func parseValue(valNode *yaml.Node) (ir.Node, error) {
 	case yaml.ScalarNode:
 		return parseScalar(valNode), nil
 	default:
-		return ir.Node{}, fmt.Errorf(errUnsupportedYAMLNod, valNode.Kind)
+		return ir.Node{}, fmt.Errorf("unsupported YAML node kind: %v", valNode.Kind)
 	}
 }
 
