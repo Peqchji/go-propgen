@@ -1,0 +1,9 @@
+app:
+  name: payment-api
+
+server:
+  port: 9000
+  read-timeout: 10s
+
+database:
+  dsn: postgres://localhost:5432/payment
