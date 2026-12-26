@@ -1,12 +1,11 @@
 package generator
 
-package gen
-
 import (
 	"bytes"
 	"fmt"
 	"go/format"
 	"path"
+	"strings"
 	"text/template"
 
 	"github.com/Peqchji/go-propgen/internal/ir"
@@ -43,14 +42,6 @@ func Load(opts ...{{.RuntimePkg}}.Option) (*{{.RootName}}, error) {
 `
 )
 
-// Silence unused imports while implementing TODOs.
-var (
-	_ = bytes.NewBuffer
-	_ = fmt.Errorf
-	_ = format.Source
-	_ = path.Base
-)
-
 type structDef struct {
 	Name   string
 	Fields []ir.Node
@@ -67,58 +58,99 @@ type templateData struct {
 
 var parsedGoTmpl = template.Must(template.New(templateName).Parse(goFileTemplate))
 
-// GenerateGo renders formatted Go source code from an IR root node without mutating root.
-func GenerateGo(root *ir.Node, pkgName, runtimeImport string) ([]byte, error) {
-	// TODO(M3.3):
-	// HINT 1: Call `structs, importTime := collectStructs(root)`
-	// HINT 2: Build `templateData`:
-	//   - Pkg:           pkgName
-	//   - RuntimeImport: runtimeImport
-	//   - RuntimePkg:    path.Base(runtimeImport)
-	//   - RootName:      root.GoName
-	//   - ImportTime:    importTime
-	//   - Structs:       structs
-	// HINT 3: Execute `parsedGoTmpl` into `var buf bytes.Buffer` (check error).
-	// HINT 4: Format with `formatted, err := format.Source(buf.Bytes())`.
-	//   If `err != nil`, return `nil, fmt.Errorf(errFormatSource, err, buf.String())`
-	//   so you can see the raw broken code when debugging!
+const (
+	goModulePrefix  = "go-"
+	errExecTemplate = "execute template: %w"
+)
 
-	return nil, nil
+func GenerateGo(root *ir.Node, pkgName, runtimeImport string) ([]byte, error) {
+	if root == nil {
+		return nil, nil
+	}
+
+	structs, importTime := walkObject(*root, root.GoName, "")
+	data := templateData{
+		Pkg:           pkgName,
+		RuntimeImport: runtimeImport,
+		RuntimePkg:    resolvePackageIdent(runtimeImport),
+		RootName:      root.GoName,
+		ImportTime:    importTime,
+		Structs:       structs,
+	}
+
+	var buf bytes.Buffer
+	if err := parsedGoTmpl.Execute(&buf, data); err != nil {
+		return nil, fmt.Errorf(errExecTemplate, err)
+	}
+
+	formatted, err := format.Source(buf.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf(errFormatSource, err, buf.String())
+	}
+
+	return formatted, nil
 }
 
-// collectStructs flattens the IR tree into ordered struct definitions and detects if "time" is needed.
-func collectStructs(root *ir.Node) ([]structDef, bool) {
-	var structs []structDef
+func resolvePackageIdent(importPath string) string {
+	base := path.Base(importPath)
+	
+	return strings.TrimPrefix(base, goModulePrefix)
+}
+
+func walkObject(n ir.Node, structName, namePrefix string) ([]structDef, bool) {
+	fields := make([]ir.Node, 0, len(n.Children))
 	importTime := false
 
-	// TODO(M3.1 & M3.2): Write two mutually recursive local closures:
-	//   1) `walkObject(n *ir.Node, structName, namePrefix string)`
-	//   2) `walkSliceElem(elem *ir.Node, elemPrefix string)`
-	//
-	// HINT for walkObject(n, structName, namePrefix):
-	//   - Create a value slice `fields := make([]ir.Node, 0, len(n.Children))`
-	//   - Loop over `c` in `n.Children`:
-	//       * Copy by value (`cp := *c`) so `root` is never mutated!
-	//       * Set `cp.TypeName = cp.FormatGoType(namePrefix)`
-	//       * If `cp.Kind == ir.KindDuration` -> `importTime = true`
-	//       * Append `cp` to `fields`
-	//   - Append `structDef{Name: structName, Fields: fields}` to `structs` BEFORE recursing
-	//     so parent structs appear above child structs in the generated file.
-	//   - Loop over `f` in `fields` to recurse into nested types:
-	//       * Case `ir.KindObject`: call `walkObject(&f, f.TypeName, namePrefix+f.GoName)`
-	//       * Case `ir.KindSlice`:  call `walkSliceElem(f.Elem, namePrefix+f.GoName)`
-	//
-	// HINT for walkSliceElem(elem, elemPrefix):
-	//   - Guard `if elem == nil { return }`
-	//   - Switch on `elem.Kind`:
-	//       * Case `ir.KindDuration`: `importTime = true`
-	//       * Case `ir.KindSlice`:    recurse `walkSliceElem(elem.Elem, elemPrefix+elem.GoName)`
-	//       * Case `ir.KindObject`:
-	//           itemName := elem.GoName
-	//           if itemName == "" { itemName = defaultItemName }
-	//           walkObject(elem, elemPrefix+itemName+propsSuffix, elemPrefix+itemName)
-	//
-	// Finally, start traversal at the root: `walkObject(root, root.GoName, "")`
+	for _, child := range n.Children {
+		cp := *child
+		cp.TypeName = cp.FormatGoType(namePrefix)
+		if cp.Kind == ir.KindDuration {
+			importTime = true
+		}
+		fields = append(fields, cp)
+	}
+
+	structs := []structDef{
+		{
+			Name:   structName,
+			Fields: fields,
+		},
+	}
+
+	for _, field := range fields {
+		switch field.Kind {
+		case ir.KindObject:
+			childStructs, childTime := walkObject(field, field.TypeName, namePrefix+field.GoName)
+			structs = append(structs, childStructs...)
+			importTime = importTime || childTime
+		case ir.KindSlice:
+			elemStructs, elemTime := walkSliceElem(field.Elem, namePrefix+field.GoName)
+			structs = append(structs, elemStructs...)
+			importTime = importTime || elemTime
+		}
+	}
 
 	return structs, importTime
+}
+
+// walkSliceElem is a pure function: inspects slice elements and returns nested structs + duration flag.
+func walkSliceElem(elem *ir.Node, elemPrefix string) ([]structDef, bool) {
+	if elem == nil {
+		return nil, false
+	}
+
+	switch elem.Kind {
+	case ir.KindDuration:
+		return nil, true
+	case ir.KindSlice:
+		return walkSliceElem(elem.Elem, elemPrefix+elem.GoName)
+	case ir.KindObject:
+		itemName := elem.GoName
+		if itemName == "" {
+			itemName = defaultItemName
+		}
+		return walkObject(*elem, elemPrefix+itemName+propsSuffix, elemPrefix+itemName)
+	default:
+		return nil, false
+	}
 }
