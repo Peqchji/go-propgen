@@ -2,9 +2,11 @@ package generator
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/format"
 	"path"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -32,7 +34,7 @@ type {{.Name}} struct {
 	{{- if .Comment}}
 	// {{.Comment}}
 	{{- end}}
-	{{.GoName}} {{.TypeName}} ` + "`" + `cfg:"{{.Key}}"{{if ne .Default ""}} default:"{{.Default}}"{{end}}{{if .Required}} required:"true"{{end}}{{if .Secret}} secret:"true"{{end}}` + "`" + `
+	{{.GoName}} {{.TypeName}} {{structTag .}}
 {{- end}}
 }
 {{end}}
@@ -44,6 +46,7 @@ func Load(opts ...{{.RuntimePkg}}.Option) (*{{.RootName}}, error) {
 
 type structDef struct {
 	Name   string
+	Path   string // config path the struct comes from; "" for the root
 	Fields []ir.Node
 }
 
@@ -56,11 +59,17 @@ type templateData struct {
 	Structs       []structDef
 }
 
-var parsedGoTmpl = template.Must(template.New(templateName).Parse(goFileTemplate))
+var parsedGoTmpl = template.Must(template.New(templateName).
+	Funcs(template.FuncMap{"structTag": structTag}).
+	Parse(goFileTemplate))
 
 const (
 	goModulePrefix  = "go-"
+	sliceItemPath   = "[]"
 	errExecTemplate = "execute template: %w"
+
+	errStructCollision = "keys %q and %q both generate the struct %s; rename one of them"
+	errFieldCollision  = "keys %q and %q both generate the field %s; rename one of them"
 )
 
 func GenerateGo(root *ir.Node, pkgName, runtimeImport string) ([]byte, error) {
@@ -68,7 +77,11 @@ func GenerateGo(root *ir.Node, pkgName, runtimeImport string) ([]byte, error) {
 		return nil, nil
 	}
 
-	structs, importTime := walkObject(*root, root.GoName, "")
+	structs, importTime := walkObject(*root, root.GoName, "", "")
+	if err := checkCollisions(structs); err != nil {
+		return nil, err
+	}
+
 	data := templateData{
 		Pkg:           pkgName,
 		RuntimeImport: runtimeImport,
@@ -93,11 +106,66 @@ func GenerateGo(root *ir.Node, pkgName, runtimeImport string) ([]byte, error) {
 
 func resolvePackageIdent(importPath string) string {
 	base := path.Base(importPath)
-	
+
 	return strings.TrimPrefix(base, goModulePrefix)
 }
 
-func walkObject(n ir.Node, structName, namePrefix string) ([]structDef, bool) {
+// structTag returns the field's tag as a Go string literal.
+func structTag(n ir.Node) string {
+	tag := "cfg:" + strconv.Quote(n.Key)
+	// Secrets must not end up in source code, and a required field has to be
+	// set explicitly, so neither gets a default.
+	if n.Default != "" && !n.Secret && !n.Required {
+		tag += " default:" + strconv.Quote(n.Default)
+	}
+	if n.Required {
+		tag += ` required:"true"`
+	}
+	if n.Secret {
+		tag += ` secret:"true"`
+	}
+
+	if strconv.CanBackquote(tag) {
+		return "`" + tag + "`"
+	}
+
+	return strconv.Quote(tag)
+}
+
+// checkCollisions reports config keys that map to the same Go name, which
+// would otherwise generate code that doesn't compile.
+func checkCollisions(structs []structDef) error {
+	var errs []error
+	structPaths := make(map[string]string, len(structs))
+
+	for _, s := range structs {
+		if other, exists := structPaths[s.Name]; exists {
+			errs = append(errs, fmt.Errorf(errStructCollision, other, s.Path, s.Name))
+		}
+		structPaths[s.Name] = s.Path
+
+		fieldPaths := make(map[string]string, len(s.Fields))
+		for _, f := range s.Fields {
+			fieldPath := joinPath(s.Path, f.Key)
+			if other, exists := fieldPaths[f.GoName]; exists {
+				errs = append(errs, fmt.Errorf(errFieldCollision, other, fieldPath, f.GoName))
+			}
+			fieldPaths[f.GoName] = fieldPath
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func joinPath(parent, key string) string {
+	if parent == "" {
+		return key
+	}
+
+	return parent + "." + key
+}
+
+func walkObject(n ir.Node, structName, namePrefix, path string) ([]structDef, bool) {
 	fields := make([]ir.Node, 0, len(n.Children))
 	importTime := false
 
@@ -113,6 +181,7 @@ func walkObject(n ir.Node, structName, namePrefix string) ([]structDef, bool) {
 	structs := []structDef{
 		{
 			Name:   structName,
+			Path:   path,
 			Fields: fields,
 		},
 	}
@@ -120,11 +189,11 @@ func walkObject(n ir.Node, structName, namePrefix string) ([]structDef, bool) {
 	for _, field := range fields {
 		switch field.Kind {
 		case ir.KindObject:
-			childStructs, childTime := walkObject(field, field.TypeName, namePrefix+field.GoName)
+			childStructs, childTime := walkObject(field, field.TypeName, namePrefix+field.GoName, joinPath(path, field.Key))
 			structs = append(structs, childStructs...)
 			importTime = importTime || childTime
 		case ir.KindSlice:
-			elemStructs, elemTime := walkSliceElem(field.Elem, namePrefix+field.GoName)
+			elemStructs, elemTime := walkSliceElem(field.Elem, namePrefix+field.GoName, joinPath(path, field.Key)+sliceItemPath)
 			structs = append(structs, elemStructs...)
 			importTime = importTime || elemTime
 		}
@@ -134,7 +203,7 @@ func walkObject(n ir.Node, structName, namePrefix string) ([]structDef, bool) {
 }
 
 // walkSliceElem is a pure function: inspects slice elements and returns nested structs + duration flag.
-func walkSliceElem(elem *ir.Node, elemPrefix string) ([]structDef, bool) {
+func walkSliceElem(elem *ir.Node, elemPrefix, path string) ([]structDef, bool) {
 	if elem == nil {
 		return nil, false
 	}
@@ -143,13 +212,13 @@ func walkSliceElem(elem *ir.Node, elemPrefix string) ([]structDef, bool) {
 	case ir.KindDuration:
 		return nil, true
 	case ir.KindSlice:
-		return walkSliceElem(elem.Elem, elemPrefix+elem.GoName)
+		return walkSliceElem(elem.Elem, elemPrefix+elem.GoName, path+sliceItemPath)
 	case ir.KindObject:
 		itemName := elem.GoName
 		if itemName == "" {
 			itemName = defaultItemName
 		}
-		return walkObject(*elem, elemPrefix+itemName+propsSuffix, elemPrefix+itemName)
+		return walkObject(*elem, elemPrefix+itemName+propsSuffix, elemPrefix+itemName, path)
 	default:
 		return nil, false
 	}

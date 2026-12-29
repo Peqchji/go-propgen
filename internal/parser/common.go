@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/Peqchji/go-propgen/internal/ir"
@@ -10,6 +11,7 @@ const (
 	lineBreak         = "\n"
 	spaceSep          = " "
 	sliceDefaultSep   = ","
+	jsonArrayPrefix   = "["
 	commentPrefix     = "#"
 	zeroLiteral       = "0"
 	directiveRequired = "@required"
@@ -86,6 +88,44 @@ func mergeChildren(base, incoming []*ir.Node) []*ir.Node {
 	return merged
 }
 
+// markSecret marks everything below a secret node as secret too, so that a
+// directive on an object or list also covers the values inside it.
+func markSecret(n *ir.Node) {
+	if n == nil {
+		return
+	}
+
+	n.Secret = true
+	markSecret(n.Elem)
+	for _, child := range n.Children {
+		markSecret(child)
+	}
+}
+
+// encodeListDefault joins list items with commas. Items that wouldn't survive
+// being split and trimmed again are encoded as a JSON array of strings instead.
+func encodeListDefault(items []string) string {
+	joined := strings.Join(items, sliceDefaultSep)
+
+	ambiguous := strings.HasPrefix(joined, jsonArrayPrefix)
+	for _, item := range items {
+		if item == "" || item != strings.TrimSpace(item) || strings.Contains(item, sliceDefaultSep) {
+			ambiguous = true
+		}
+	}
+	if !ambiguous {
+		return joined
+	}
+
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		// Marshaling a []string can't fail.
+		panic(err)
+	}
+
+	return string(encoded)
+}
+
 func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 	var parts []string
 
@@ -105,7 +145,7 @@ func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 				required = true
 				line = strings.ReplaceAll(line, directiveRequired, "")
 			}
-			
+
 			if strings.Contains(line, directiveSecret) {
 				secret = true
 				line = strings.ReplaceAll(line, directiveSecret, "")
