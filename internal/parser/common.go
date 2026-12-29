@@ -74,6 +74,9 @@ func mergeChildren(base, incoming []*ir.Node) []*ir.Node {
 		existing.Children = unified.Children
 		existing.Required = existing.Required || inc.Required
 		existing.Secret = existing.Secret || inc.Secret
+		if existing.Secret {
+			markSecret(&existing)
+		}
 		if existing.Comment == "" {
 			existing.Comment = inc.Comment
 		}

@@ -26,6 +26,9 @@ func TestToPascalCase(t *testing.T) {
 		{"should split camel case", "maxConns", "MaxConns"},
 		{"should split camel case with initialisms", "dbUrl", "DBURL"},
 		{"should split acronym from next word", "HTTPServer", "HTTPServer"},
+		{"should split acronym from two letter word", "HTTPOk", "HTTPOk"},
+		{"should split before trailing acronym", "userID", "UserID"},
+		{"should split after first letter", "aBc", "ABc"},
 		{"should not split screaming snake case", "MAX_CONNS", "MaxConns"},
 		{"should prefix leading digit", "2fa", "X2fa"},
 		{"should split on characters invalid in identifiers", "a/b", "AB"},
@@ -83,6 +86,11 @@ func TestFormatGoType(t *testing.T) {
 				Elem:   &ir.Node{Kind: ir.KindObject},
 			},
 			expected: "[]ServerUpstreamsItemProps",
+		},
+		{
+			name:     "should return any for node without kind",
+			node:     &ir.Node{GoName: "Port"},
+			expected: "any",
 		},
 		{
 			name:     "should safely return any for nil node",

@@ -2,6 +2,7 @@ package propgen_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,14 +87,17 @@ func TestLoad_Values(t *testing.T) {
 		{"string", "string: x", nil, config{String: "x"}},
 		{"null string", "string:", nil, config{}},
 		{"date keeps its text", "string: 2024-01-02", nil, config{String: "2024-01-02"}},
+		{"list for a string", "string: [a, b]", nil, config{String: "a,b"}},
 		{"bool", "bool: true", nil, config{Bool: true}},
 		{"float", "float: 1.5", nil, config{Float: 1.5}},
 		{"duration", "duration: 7s", nil, config{Duration: 7 * time.Second}},
 		{"list item with comma", "strings: ['x,y', z]", nil, config{Strings: []string{"x,y", "z"}}},
+		{"null list item", "strings: [~, a]", nil, config{Strings: []string{"", "a"}}},
 		{"empty list", "strings: []", nil, config{Strings: []string{}}},
+		{"empty list from env", "strings: [a]", map[string]string{"APP_STRINGS": ""}, config{Strings: []string{}}},
 		{"null list", "strings:", nil, config{}},
 		{"named strings", "named: [n]", nil, config{Named: []name{"n"}}},
-		{"ints", "ints: [1, 2]", nil, config{Ints: []int{1, 2}}},
+		{"ints", "ints: [10, 9]", nil, config{Ints: []int{10, 9}}},
 		{"durations", "durations: [1s]", nil, config{Durations: []time.Duration{time.Second}}},
 		{"mixed list", "any: [1, a]", nil, config{Any: []any{1, "a"}}},
 		{"nested list", "matrix: [[1, 2], [3]]", nil, config{Matrix: [][]int{{1, 2}, {3}}}},
@@ -110,11 +114,43 @@ func TestLoad_Values(t *testing.T) {
 	}
 }
 
+func TestLoad_FieldNames(t *testing.T) {
+	type config struct {
+		hidden   string
+		Skipped  string `cfg:"-"`
+		Untagged string
+		Nested   struct {
+			A string `cfg:"a"`
+		} `cfg:"nested"`
+		Last string `cfg:"last"`
+	}
+
+	cfg, err := propgen.Load[config](propgen.WithFiles(writeFile(t,
+		"{hidden: x, skipped: x, '-': x, untagged: a, last: b}")))
+	require.NoError(t, err)
+	assert.Equal(t, config{hidden: "", Untagged: "a", Last: "b"}, *cfg)
+}
+
+func TestBind_Prefix(t *testing.T) {
+	type server struct {
+		Host string `cfg:"host"`
+		Port int    `cfg:"port"`
+	}
+
+	t.Setenv("SERVER_PORT", "2")
+	loader, err := propgen.NewLoader("", writeFile(t, "server: {host: a, port: 1}"))
+	require.NoError(t, err)
+	got, err := propgen.Bind[server](loader, "server")
+	require.NoError(t, err)
+	assert.Equal(t, server{Host: "a", Port: 2}, *got)
+}
+
 func TestLoad_ListDefaults(t *testing.T) {
 	type config struct {
 		Commas  []string `cfg:"commas" default:"a, b"`
 		JSON    []string `cfg:"json" default:"[\"x,y\",\"z\"]"`
 		Bracket []string `cfg:"bracket" default:"[::1],b"`
+		String  string   `cfg:"string" default:"[\"x\"]"`
 	}
 
 	cfg, err := propgen.Load[config](propgen.WithFiles())
@@ -123,15 +159,21 @@ func TestLoad_ListDefaults(t *testing.T) {
 		Commas:  []string{"a", "b"},
 		JSON:    []string{"x,y", "z"},
 		Bracket: []string{"[::1]", "b"},
+		String:  `["x"]`,
 	}, *cfg)
 }
 
 type strictConfig struct {
-	DSN  string `cfg:"dsn" required:"true" default:"ignored"`
-	Tiny int8   `cfg:"tiny"`
-	Ints []int  `cfg:"ints"`
-	PIN  int    `cfg:"pin" secret:"true"`
-	Pool pool   `cfg:"pool"`
+	DSN      string        `cfg:"dsn" required:"true" default:"ignored"`
+	Tiny     int8          `cfg:"tiny"`
+	Bool     bool          `cfg:"bool"`
+	Float    float64       `cfg:"float"`
+	Duration time.Duration `cfg:"duration"`
+	Ints     []int         `cfg:"ints"`
+	PIN      int           `cfg:"pin" secret:"true"`
+	Uint     uint          `cfg:"uint"`
+	Stringer fmt.Stringer  `cfg:"stringer"`
+	Pool     pool          `cfg:"pool"`
 }
 
 func (c *strictConfig) Validate() error {
@@ -164,11 +206,18 @@ func TestLoad_Errors(t *testing.T) {
 		{"null required", "dsn:", `missing required "dsn"`},
 		{"empty required", `dsn: ""`, `missing required "dsn"`},
 		{"out of range", "{dsn: x, tiny: 300}", "out of range"},
+		{"invalid int", "{dsn: x, tiny: 1a}", `invalid "tiny"`},
+		{"invalid bool", "{dsn: x, bool: y1}", `invalid "bool"`},
+		{"invalid float", "{dsn: x, float: y}", `invalid "float"`},
+		{"invalid duration", "{dsn: x, duration: 5}", `invalid "duration"`},
+		{"unsupported type", "{dsn: x, uint: 1}", "unsupported type uint"},
+		{"unsupported interface", "{dsn: x, stringer: a}", "unsupported type fmt.Stringer"},
 		{"invalid list item", "{dsn: x, ints: [1, y]}", `invalid "ints": item 1`},
 		{"secret is not shown", "{dsn: x, pin: 12ab}", `invalid "pin": secret value is not a valid int`},
 		{"root validation", "dsn: bad", "validate config: bad dsn"},
 		{"nested validation", "{dsn: x, pool: {max: -1}}", `validate "pool": negative max`},
 		{"invalid file", "[", "load "},
+		{"duplicate key", "{dsn: x, tiny: 1, tiny: 2}", "already defined"},
 	}
 
 	for _, tc := range tests {

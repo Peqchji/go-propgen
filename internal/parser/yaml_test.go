@@ -43,10 +43,13 @@ func TestParseYAML_Values(t *testing.T) {
 		{"underscored int is normalized", "1_000", ir.KindInt, "1000"},
 		{"octal int is normalized", "0o600", ir.KindInt, "384"},
 		{"float", "2.50", ir.KindFloat, "2.50"},
+		{"float that Go rejects is normalized", "1__2.5", ir.KindFloat, "12.5"},
 		{"infinite float is normalized", ".inf", ir.KindFloat, "+Inf"},
 		{"bool", "true", ir.KindBool, "true"},
 		{"duration", "5s", ir.KindDuration, "5s"},
-		{"quoted duration stays string", `"5s"`, ir.KindString, "5s"},
+		{"double-quoted duration stays string", `"5s"`, ir.KindString, "5s"},
+		{"single-quoted duration stays string", "'5s'", ir.KindString, "5s"},
+		{"tagged zero stays string", "!!str 0", ir.KindString, "0"},
 		{"date stays string", "2024-01-02", ir.KindString, "2024-01-02"},
 		{"null", "", ir.KindString, ""},
 		{"list", "[a, b]", ir.KindSlice, "a,b"},
@@ -74,6 +77,10 @@ func TestParseYAML_Comments(t *testing.T) {
 # Primary DB @required @secret
 dsn: x
 port: 1 # listen port
+# first
+#
+# second
+multiline: x
 # @secret
 credentials:
   user: u
@@ -90,6 +97,7 @@ credentials:
 	}{
 		{"dsn", "Primary DB", true, true},
 		{"port", "listen port", false, false},
+		{"multiline", "first second", false, false},
 		{"credentials", "", false, true},
 		{"credentials.user", "", false, true},
 		{"credentials.keys.value", "", false, true},
@@ -137,22 +145,58 @@ list:
 	}
 }
 
-func TestParseYAML_MergesListItems(t *testing.T) {
-	root, err := parser.ParseYAML([]byte("up:\n  - {host: a, weight: 1}\n  - {weight: 1.5, tls: true}\n"))
-	require.NoError(t, err)
-
+func TestParseYAML_MergedItemTypes(t *testing.T) {
 	tests := []struct {
-		path string
-		want ir.Kind
+		name  string
+		items string
+		want  string
 	}{
-		{"up.host", ir.KindString},
-		{"up.weight", ir.KindFloat},
-		{"up.tls", ir.KindBool},
+		{"same", "[{v: 1}, {v: 2}]", "int"},
+		{"int and float", "[{v: 1}, {v: 1.5}]", "float64"},
+		{"object and scalar", "[{v: {a: 1}}, {v: x}]", "any"},
+		{"scalar and object", "[{v: x}, {v: {a: 1}}]", "any"},
+		{"list and scalar", "[{v: [1]}, {v: x}]", "any"},
+		{"scalar and list", "[{v: x}, {v: [1]}]", "any"},
+		{"lists", "[{v: [1]}, {v: [1.5]}]", "[]float64"},
+		{"empty list and list", "[{v: []}, {v: [x]}]", "[]string"},
+		{"list and empty list", "[{v: [x]}, {v: []}]", "[]string"},
+		{"key only in later items", "[{a: 1}, {v: 1}, {v: 1.5}]", "float64"},
+		{"key after a new key", "[{v: 1}, {new: 1, v: 1.5}]", "float64"},
 	}
 
 	for _, tc := range tests {
-		t.Run(tc.path, func(t *testing.T) {
-			assert.Equal(t, tc.want, find(t, root, tc.path).Kind)
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := parser.ParseYAML([]byte("up: " + tc.items + "\n"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, find(t, root, "up.v").FormatGoType(""))
+		})
+	}
+}
+
+func TestParseYAML_MergedItemComments(t *testing.T) {
+	tests := []struct {
+		name     string
+		src      string
+		path     string
+		comment  string
+		required bool
+		secret   bool
+	}{
+		{"on first item", "up:\n  - # note @required @secret\n    v: 1\n  - v: 1\n", "up.v", "note", true, true},
+		{"on second item", "up:\n  - v: 1\n  - # note @required @secret\n    v: 1\n", "up.v", "note", true, true},
+		{"first comment wins", "up:\n  - v: 1 # one\n  - v: 1 # two\n", "up.v", "one", false, false},
+		{"secret covers keys of later items", "up:\n  - # @secret\n    v: {a: 1}\n  - v: {b: 1}\n", "up.v.b", "", false, true},
+		{"secret covers keys of earlier items", "up:\n  - v: {b: 1}\n  - # @secret\n    v: {a: 1}\n", "up.v.b", "", false, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := parser.ParseYAML([]byte(tc.src))
+			require.NoError(t, err)
+			got := find(t, root, tc.path)
+			assert.Equal(t, tc.comment, got.Comment)
+			assert.Equal(t, tc.required, got.Required)
+			assert.Equal(t, tc.secret, got.Secret)
 		})
 	}
 }
@@ -177,6 +221,8 @@ func TestParseYAML_Errors(t *testing.T) {
 		{"list root", "- a\n", "expected object root, got a list"},
 		{"scalar root", "a\n", "expected object root, got a scalar"},
 		{"key without a Go name", "'**': 1\n", `key "**"`},
+		{"invalid nested key", "a: {'**': 1}\n", `key "a": key "**"`},
+		{"invalid key in list item", "a: [{'**': 1}]\n", `key "a": key "**"`},
 		{"alias containing itself", "a: &a\n  b: *a\n", "contains itself"},
 		{"merge containing itself", "a: &a\n  <<: *a\n", "contains itself"},
 		{"duplicate key", "a: 1\na: 2\n", "already defined"},

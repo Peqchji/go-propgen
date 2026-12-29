@@ -80,6 +80,7 @@ func TestGenerateGo_Field(t *testing.T) {
 		{"default", ir.Node{Default: "x"}, "A string `cfg:\"a\" default:\"x\"`"},
 		{"required omits default", ir.Node{Default: "x", Required: true}, "A string `cfg:\"a\" required:\"true\"`"},
 		{"secret omits default", ir.Node{Default: "x", Secret: true}, "A string `cfg:\"a\" secret:\"true\"`"},
+		{"list without item type", ir.Node{Kind: ir.KindSlice}, "A []any `cfg:\"a\"`"},
 		{"quotes", ir.Node{Default: `say "hi"`}, "A string `cfg:\"a\" default:\"say \\\"hi\\\"\"`"},
 		{"backslash", ir.Node{Default: `C:\new`}, "A string `cfg:\"a\" default:\"C:\\\\new\"`"},
 		{"newline", ir.Node{Default: "x\ny"}, "A string `cfg:\"a\" default:\"x\\ny\"`"},
@@ -88,10 +89,42 @@ func TestGenerateGo_Field(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.node.Key, tc.node.GoName, tc.node.Kind = "a", "A", ir.KindString
+			tc.node.Key, tc.node.GoName = "a", "A"
+			if tc.node.Kind == "" {
+				tc.node.Kind = ir.KindString
+			}
 			src, err := generate(&tc.node)
 			require.NoError(t, err)
 			assert.Contains(t, collapseSpaces(src), tc.want)
+		})
+	}
+}
+
+func TestGenerateGo_TimeImport(t *testing.T) {
+	text := &ir.Node{Key: "a", GoName: "A", Kind: ir.KindString}
+	duration := &ir.Node{Key: "a", GoName: "A", Kind: ir.KindDuration}
+	list := func(elem *ir.Node) *ir.Node {
+		return &ir.Node{Key: "l", GoName: "L", Kind: ir.KindSlice, Elem: elem}
+	}
+
+	tests := []struct {
+		name string
+		node *ir.Node
+		want bool
+	}{
+		{"unused", text, false},
+		{"field", duration, true},
+		{"nested field", object("o", "O", duration), true},
+		{"list", list(duration), true},
+		{"nested list", list(list(duration)), true},
+		{"list of objects", list(object("", "", duration)), true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := generate(tc.node)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, strings.Contains(src, `"time"`))
 		})
 	}
 }
@@ -122,7 +155,21 @@ func TestGenerateGo_NameCollisions(t *testing.T) {
 	}
 }
 
-func TestGenerateGo_NilRoot(t *testing.T) {
-	_, err := generator.GenerateGo(nil, "appconfig", "github.com/Peqchji/go-propgen")
-	assert.Error(t, err)
+func TestGenerateGo_InvalidInput(t *testing.T) {
+	tests := []struct {
+		name string
+		root *ir.Node
+		pkg  string
+		want string
+	}{
+		{"nil root", nil, "appconfig", "root node is nil"},
+		{"package name", object("", "Config"), "not valid", "format generated source"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := generator.GenerateGo(tc.root, tc.pkg, "github.com/Peqchji/go-propgen")
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
 }
