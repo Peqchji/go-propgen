@@ -42,8 +42,7 @@ func InferScalarKind(raw string) Kind {
 		return KindInt
 	}
 
-	if f, err := strconv.ParseFloat(s, kindBitSize);
-		err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+	if f, err := strconv.ParseFloat(s, kindBitSize); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		return KindFloat
 	}
 
