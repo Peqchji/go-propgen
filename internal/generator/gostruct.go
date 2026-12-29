@@ -46,7 +46,7 @@ func Load(opts ...{{.RuntimePkg}}.Option) (*{{.RootName}}, error) {
 
 type structDef struct {
 	Name   string
-	Path   string // config path the struct comes from; "" for the root
+	Path   string
 	Fields []ir.Node
 }
 
@@ -110,11 +110,9 @@ func resolvePackageIdent(importPath string) string {
 	return strings.TrimPrefix(base, goModulePrefix)
 }
 
-// structTag returns the field's tag as a Go string literal.
 func structTag(n ir.Node) string {
 	tag := "cfg:" + strconv.Quote(n.Key)
-	// Secrets must not end up in source code, and a required field has to be
-	// set explicitly, so neither gets a default.
+	// Secrets must stay out of source code; required fields must be set explicitly.
 	if n.Default != "" && !n.Secret && !n.Required {
 		tag += " default:" + strconv.Quote(n.Default)
 	}
@@ -132,8 +130,6 @@ func structTag(n ir.Node) string {
 	return strconv.Quote(tag)
 }
 
-// checkCollisions reports config keys that map to the same Go name, which
-// would otherwise generate code that doesn't compile.
 func checkCollisions(structs []structDef) error {
 	var errs []error
 	structPaths := make(map[string]string, len(structs))

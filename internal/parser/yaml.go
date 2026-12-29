@@ -50,8 +50,7 @@ func (p *YAMLParser) Parse(raw []byte) (*ir.Node, error) {
 		return nil, fmt.Errorf("%w, got a %s", ErrExpectedObjectRoot, yamlKindName(top.Kind))
 	}
 
-	// Decoding rejects what walking the nodes below can't handle: aliases that
-	// contain themselves or expand excessively, and duplicate keys.
+	// Decoding rejects self-referencing aliases, which would recurse forever below.
 	var discard map[string]any
 	if err := top.Decode(&discard); err != nil {
 		return nil, fmt.Errorf("yaml decode: %w", err)
@@ -108,9 +107,7 @@ type yamlPair struct {
 	key, val *yaml.Node
 }
 
-// mappingPairs returns the entries of a mapping with its merge keys ("<<")
-// expanded. As in YAML, the mapping's own keys win over merged ones, and
-// earlier merges win over later ones.
+// mappingPairs expands merge keys ("<<"): own keys win, then earlier merges.
 func mappingPairs(mapNode *yaml.Node) []yamlPair {
 	var pairs []yamlPair
 	var merged []*yaml.Node
@@ -190,8 +187,7 @@ func parseScalar(valNode *yaml.Node) (ir.Node, error) {
 			Default: "",
 		}, nil
 	case yamlTagInt:
-		// YAML allows forms such as 0x1F and 1_000 that the loader doesn't read
-		// from a default tag, so store the plain decimal value.
+		// The loader only reads decimal defaults, not YAML forms like 0x1F or 1_000.
 		var n int64
 		if err := valNode.Decode(&n); err != nil {
 			return ir.Node{}, fmt.Errorf("integer %s is out of range", valNode.Value)

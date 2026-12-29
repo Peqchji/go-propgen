@@ -88,8 +88,6 @@ func mergeChildren(base, incoming []*ir.Node) []*ir.Node {
 	return merged
 }
 
-// markSecret marks everything below a secret node as secret too, so that a
-// directive on an object or list also covers the values inside it.
 func markSecret(n *ir.Node) {
 	if n == nil {
 		return
@@ -102,8 +100,7 @@ func markSecret(n *ir.Node) {
 	}
 }
 
-// encodeListDefault joins list items with commas. Items that wouldn't survive
-// being split and trimmed again are encoded as a JSON array of strings instead.
+// encodeListDefault falls back to JSON when splitting on commas wouldn't restore the items.
 func encodeListDefault(items []string) string {
 	joined := strings.Join(items, sliceDefaultSep)
 

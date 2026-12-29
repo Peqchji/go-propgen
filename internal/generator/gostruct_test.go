@@ -27,7 +27,6 @@ func collapseSpaces(s string) string {
 	return strings.Join(strings.Fields(s), singleSpace)
 }
 
-// runtimeStub declares the parts of the runtime package generated code uses.
 const runtimeStub = `package propgen
 
 type Option func()
@@ -48,7 +47,6 @@ func (i stubImporter) Import(path string) (*types.Package, error) {
 	return i.std.Import(path)
 }
 
-// typeCheck fails the test if src doesn't compile, and returns its package.
 func typeCheck(t *testing.T, src []byte) *types.Package {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -71,7 +69,6 @@ func rootWith(children ...*ir.Node) *ir.Node {
 	return &ir.Node{GoName: ir.RootGoName, Kind: ir.RootKind, Children: children}
 }
 
-// generateTag generates a config with one field and returns that field's tag.
 func generateTag(t *testing.T, field *ir.Node) reflect.StructTag {
 	t.Helper()
 	src, err := generator.GenerateGo(rootWith(field), testPkgName, testRuntimeImport)

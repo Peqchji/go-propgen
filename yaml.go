@@ -9,9 +9,7 @@ const (
 	yamlTagStr       = "!!str"
 )
 
-// yamlParser is a koanf parser that keeps timestamps as the text written in
-// the file. Decoding them to time.Time would lose the original format, and
-// no generated field type can hold a time.Time.
+// yamlParser keeps timestamps as written; decoding to time.Time loses the original text.
 type yamlParser struct{}
 
 func (yamlParser) Unmarshal(raw []byte) (map[string]any, error) {

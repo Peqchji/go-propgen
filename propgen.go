@@ -15,9 +15,7 @@ import (
 	"github.com/knadh/koanf/v2"
 )
 
-// Validator is run on the config struct and on every nested struct that
-// implements it, once all of that struct's fields are bound. Nested structs
-// are validated before the struct that contains them.
+// Validator runs on the config and its nested structs, innermost first.
 type Validator interface {
 	Validate() error
 }
@@ -30,17 +28,13 @@ type options struct {
 	filesSet  bool
 }
 
-// defaultFiles are tried in order when WithFiles is not used.
 var defaultFiles = []string{"application.yaml", "application.yml"}
 
 func WithEnvPrefix(prefix string) Option {
 	return func(o *options) { o.envPrefix = prefix }
 }
 
-// WithFiles sets the config files to load; later files override earlier ones.
-// Every file must exist. Without this option, Load uses application.yaml or
-// application.yml if one is present, and otherwise only the environment and
-// the struct defaults.
+// WithFiles sets the config files, which must exist; later files override earlier ones.
 func WithFiles(paths ...string) Option {
 	return func(o *options) { o.files, o.filesSet = paths, true }
 }
@@ -180,10 +174,6 @@ func (l *Loader) bindStruct(sv reflect.Value, prefix string) error {
 	return validate(sv, prefix)
 }
 
-// lookup resolves a field from the environment, then the config files, then
-// its default tag. It returns nil if none of them set it; a null in a config
-// file counts as not set. A required field must be set explicitly, so its
-// default is ignored.
 func (l *Loader) lookup(ft reflect.StructField, fullPath, envKey string, required bool) any {
 	if v, ok := os.LookupEnv(envKey); ok {
 		return v
@@ -197,9 +187,6 @@ func (l *Loader) lookup(ft reflect.StructField, fullPath, envKey string, require
 	return nil
 }
 
-// parseDefault reads a default tag. The default of a slice is either a comma
-// separated list or, for items that a comma separated list can't represent, a
-// JSON array of strings.
 func parseDefault(t reflect.Type, def string) any {
 	if t.Kind() != reflect.Slice {
 		return def
@@ -241,8 +228,6 @@ func formatScalar(val any) string {
 	return fmt.Sprint(val)
 }
 
-// setValue sets fv from a decoded config value or from raw text. A nil val
-// leaves fv at its zero value.
 func setValue(fv reflect.Value, val any) error {
 	if val == nil {
 		return nil

@@ -71,12 +71,8 @@ var goInitialisms = map[string]struct{}{
 	"url":   {},
 }
 
-// unexportedPrefix makes a name exported when it doesn't start with an upper
-// case letter, such as one that starts with a digit.
 const unexportedPrefix = "X"
 
-// ToPascalCase turns a config key into an exported Go identifier. It returns
-// "" if the key has no letters or digits.
 func ToPascalCase(s string) string {
 	var b strings.Builder
 	for _, word := range splitWords(s) {
@@ -99,8 +95,7 @@ func ToPascalCase(s string) string {
 	return name
 }
 
-// splitWords splits on everything that can't be part of a Go identifier and
-// on camelCase boundaries: "maxConns" is max+Conns, "HTTPServer" is HTTP+Server.
+// splitWords also splits camelCase: "maxConns" is max+Conns, "HTTPServer" is HTTP+Server.
 func splitWords(s string) []string {
 	var words []string
 
