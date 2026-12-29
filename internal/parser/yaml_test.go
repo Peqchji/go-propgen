@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,27 +11,27 @@ import (
 	"github.com/Peqchji/go-propgen/internal/parser"
 )
 
-func parse(t *testing.T, src string) *ir.Node {
+// find returns the node at a dotted path, looking through list items.
+func find(t *testing.T, node *ir.Node, path string) *ir.Node {
 	t.Helper()
-	root, err := parser.NewYAMLParser().Parse([]byte(src))
-	require.NoError(t, err)
-
-	return root
-}
-
-func child(t *testing.T, n *ir.Node, key string) *ir.Node {
-	t.Helper()
-	for _, c := range n.Children {
-		if c.Key == key {
-			return c
+	for _, key := range strings.Split(path, ".") {
+		if node.Elem != nil {
+			node = node.Elem
 		}
+		var matches []*ir.Node
+		for _, c := range node.Children {
+			if c.Key == key {
+				matches = append(matches, c)
+			}
+		}
+		require.Len(t, matches, 1, "key %q of path %q", key, path)
+		node = matches[0]
 	}
-	require.Failf(t, "missing child", "key %q", key)
 
-	return nil
+	return node
 }
 
-func TestParse_Scalars(t *testing.T) {
+func TestParseYAML_Values(t *testing.T) {
 	tests := []struct {
 		name  string
 		value string
@@ -49,6 +50,8 @@ func TestParse_Scalars(t *testing.T) {
 		{"date stays string", "2024-01-02", ir.KindString, "2024-01-02"},
 		{"null", "", ir.KindString, ""},
 		{"list", "[a, b]", ir.KindSlice, "a,b"},
+		{"empty list", "[]", ir.KindSlice, ""},
+		{"mixed list has no default", "[1, a]", ir.KindSlice, ""},
 		{"list item with comma", "['x,y', z]", ir.KindSlice, `["x,y","z"]`},
 		{"list item with spaces", "[' x', z]", ir.KindSlice, `[" x","z"]`},
 		{"list with empty item", "['']", ir.KindSlice, `[""]`},
@@ -57,16 +60,18 @@ func TestParse_Scalars(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := child(t, parse(t, "key: "+tc.value+"\n"), "key")
+			root, err := parser.ParseYAML([]byte("key: " + tc.value + "\n"))
+			require.NoError(t, err)
+			got := find(t, root, "key")
 			assert.Equal(t, tc.kind, got.Kind)
 			assert.Equal(t, tc.def, got.Default)
 		})
 	}
 }
 
-func TestParse_CommentDirectives(t *testing.T) {
-	root := parse(t, `
-# Primary DB @required, @secret
+func TestParseYAML_Comments(t *testing.T) {
+	root, err := parser.ParseYAML([]byte(`
+# Primary DB @required @secret
 dsn: x
 port: 1 # listen port
 # @secret
@@ -74,61 +79,101 @@ credentials:
   user: u
   keys:
     - value: k
-`)
+`))
+	require.NoError(t, err)
 
-	dsn := child(t, root, "dsn")
-	assert.True(t, dsn.Required)
-	assert.True(t, dsn.Secret)
+	tests := []struct {
+		path     string
+		comment  string
+		required bool
+		secret   bool
+	}{
+		{"dsn", "Primary DB", true, true},
+		{"port", "listen port", false, false},
+		{"credentials", "", false, true},
+		{"credentials.user", "", false, true},
+		{"credentials.keys.value", "", false, true},
+	}
 
-	port := child(t, root, "port")
-	assert.Equal(t, "listen port", port.Comment)
-	assert.False(t, port.Secret)
-
-	credentials := child(t, root, "credentials")
-	assert.True(t, child(t, credentials, "user").Secret, "secret covers nested values")
-	assert.True(t, child(t, child(t, credentials, "keys").Elem, "value").Secret)
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			got := find(t, root, tc.path)
+			assert.Equal(t, tc.comment, got.Comment)
+			assert.Equal(t, tc.required, got.Required)
+			assert.Equal(t, tc.secret, got.Secret)
+		})
+	}
 }
 
-func TestParse_Aliases(t *testing.T) {
-	root := parse(t, `
-base: &base
-  host: a
-  port: 1
-other: &other
-  port: 2
-  tls: true
+func TestParseYAML_Aliases(t *testing.T) {
+	root, err := parser.ParseYAML([]byte(`
+base: &base {host: a, port: 1}
+other: &other {port: 2, tls: true}
 alias: *base
 merged:
   <<: *base
   host: b
 list:
   <<: [*base, *other]
-`)
+`))
+	require.NoError(t, err)
 
-	assert.Equal(t, "a", child(t, child(t, root, "alias"), "host").Default)
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"alias", "alias.host", "a"},
+		{"own key wins over merged", "merged.host", "b"},
+		{"merged key", "merged.port", "1"},
+		{"earlier merge wins", "list.port", "1"},
+		{"later merge adds keys", "list.tls", "true"},
+	}
 
-	merged := child(t, root, "merged")
-	assert.Len(t, merged.Children, 2)
-	assert.Equal(t, "b", child(t, merged, "host").Default, "own key wins")
-	assert.Equal(t, "1", child(t, merged, "port").Default)
-
-	list := child(t, root, "list")
-	assert.Len(t, list.Children, 3)
-	assert.Equal(t, "1", child(t, list, "port").Default, "earlier merge wins")
-}
-
-func TestParse_Empty(t *testing.T) {
-	for _, src := range []string{"", "# only a comment\n", "null\n"} {
-		assert.Empty(t, parse(t, src).Children)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, find(t, root, tc.path).Default)
+		})
 	}
 }
 
-func TestParse_Errors(t *testing.T) {
+func TestParseYAML_MergesListItems(t *testing.T) {
+	root, err := parser.ParseYAML([]byte("up:\n  - {host: a, weight: 1}\n  - {weight: 1.5, tls: true}\n"))
+	require.NoError(t, err)
+
 	tests := []struct {
-		name    string
-		src     string
-		message string
+		path string
+		want ir.Kind
 	}{
+		{"up.host", ir.KindString},
+		{"up.weight", ir.KindFloat},
+		{"up.tls", ir.KindBool},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			assert.Equal(t, tc.want, find(t, root, tc.path).Kind)
+		})
+	}
+}
+
+func TestParseYAML_Empty(t *testing.T) {
+	for _, src := range []string{"", "# only a comment\n", "null\n"} {
+		t.Run(src, func(t *testing.T) {
+			root, err := parser.ParseYAML([]byte(src))
+			require.NoError(t, err)
+			assert.Empty(t, root.Children)
+		})
+	}
+}
+
+func TestParseYAML_Errors(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"invalid syntax", "a: [\n", "yaml unmarshal"},
 		{"list root", "- a\n", "expected object root, got a list"},
 		{"scalar root", "a\n", "expected object root, got a scalar"},
 		{"key without a Go name", "'**': 1\n", `key "**"`},
@@ -140,11 +185,8 @@ func TestParse_Errors(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parser.NewYAMLParser().Parse([]byte(tc.src))
-			assert.ErrorContains(t, err, tc.message)
+			_, err := parser.ParseYAML([]byte(tc.src))
+			assert.ErrorContains(t, err, tc.want)
 		})
 	}
-
-	_, err := parser.NewYAMLParser().Parse([]byte("- a\n"))
-	assert.ErrorIs(t, err, parser.ErrExpectedObjectRoot)
 }

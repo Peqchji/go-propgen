@@ -1,3 +1,4 @@
+// Package parser reads config files into an ir tree.
 package parser
 
 import (
@@ -8,12 +9,6 @@ import (
 )
 
 const (
-	lineBreak         = "\n"
-	spaceSep          = " "
-	sliceDefaultSep   = ","
-	jsonArrayPrefix   = "["
-	commentPrefix     = "#"
-	zeroLiteral       = "0"
 	directiveRequired = "@required"
 	directiveSecret   = "@secret"
 )
@@ -102,11 +97,11 @@ func markSecret(n *ir.Node) {
 
 // encodeListDefault falls back to JSON when splitting on commas wouldn't restore the items.
 func encodeListDefault(items []string) string {
-	joined := strings.Join(items, sliceDefaultSep)
+	joined := strings.Join(items, ",")
 
-	ambiguous := strings.HasPrefix(joined, jsonArrayPrefix)
+	ambiguous := strings.HasPrefix(joined, "[")
 	for _, item := range items {
-		if item == "" || item != strings.TrimSpace(item) || strings.Contains(item, sliceDefaultSep) {
+		if item == "" || item != strings.TrimSpace(item) || strings.Contains(item, ",") {
 			ambiguous = true
 		}
 	}
@@ -130,9 +125,9 @@ func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 		if block == "" {
 			continue
 		}
-		for _, rawLine := range strings.Split(block, lineBreak) {
+		for _, rawLine := range strings.Split(block, "\n") {
 			line := strings.TrimSpace(rawLine)
-			line = strings.TrimLeft(line, commentPrefix)
+			line = strings.TrimLeft(line, "#")
 			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
@@ -148,12 +143,12 @@ func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 				line = strings.ReplaceAll(line, directiveSecret, "")
 			}
 
-			clean := strings.Join(strings.Fields(line), spaceSep)
+			clean := strings.Join(strings.Fields(line), " ")
 			if clean != "" {
 				parts = append(parts, clean)
 			}
 		}
 	}
 
-	return strings.Join(parts, spaceSep), required, secret
+	return strings.Join(parts, " "), required, secret
 }

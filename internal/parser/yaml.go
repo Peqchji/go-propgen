@@ -20,30 +20,26 @@ const (
 	yamlTagMerge = "!!merge"
 )
 
-type YAMLParser struct{}
-
-func NewYAMLParser() *YAMLParser {
-	return &YAMLParser{}
-}
-
-func (p *YAMLParser) Parse(raw []byte) (*ir.Node, error) {
+// ParseYAML parses a YAML document whose root is a mapping. An empty document
+// gives a root without children.
+func ParseYAML(raw []byte) (*ir.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("yaml unmarshal: %w", err)
 	}
 
-	rootIr := &ir.Node{
+	root := &ir.Node{
 		GoName: ir.RootGoName,
 		Kind:   ir.RootKind,
 	}
 
 	if doc.Kind == 0 || len(doc.Content) == 0 {
-		return rootIr, nil
+		return root, nil
 	}
 
 	top := doc.Content[0]
 	if top.Kind == yaml.ScalarNode && top.ShortTag() == yamlTagNull {
-		return rootIr, nil
+		return root, nil
 	}
 
 	if top.Kind != yaml.MappingNode {
@@ -60,9 +56,9 @@ func (p *YAMLParser) Parse(raw []byte) (*ir.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootIr.Children = children
+	root.Children = children
 
-	return rootIr, nil
+	return root, nil
 }
 
 func parseMapping(mapNode *yaml.Node) ([]*ir.Node, error) {
@@ -216,7 +212,7 @@ func parseScalar(valNode *yaml.Node) (ir.Node, error) {
 		}, nil
 	case yamlTagStr:
 		isNotQuoted := valNode.Style != yaml.DoubleQuotedStyle && valNode.Style != yaml.SingleQuotedStyle
-		if isNotQuoted && valNode.Value != "" && valNode.Value != zeroLiteral {
+		if isNotQuoted && valNode.Value != "" && valNode.Value != "0" {
 			if _, err := time.ParseDuration(valNode.Value); err == nil {
 				return ir.Node{
 					Kind:    ir.KindDuration,

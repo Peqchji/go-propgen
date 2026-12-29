@@ -1,3 +1,5 @@
+// Package ir defines the format-neutral tree that parsers produce and the
+// generator consumes.
 package ir
 
 import (
@@ -6,12 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-type Parser interface {
-	Parse(raw []byte) (*Node, error)
-}
-
 const (
-	RootKey    = "Config"
 	RootGoName = "Config"
 	RootKind   = KindObject
 )
@@ -30,6 +27,16 @@ type Node struct {
 	Children []*Node
 }
 
+// TypePrefix returns the prefix for the names of types nested in n. Slice items
+// have no name of their own, so they are called Item.
+func (n *Node) TypePrefix(parentPrefix string) string {
+	if n.GoName == "" {
+		return parentPrefix + "Item"
+	}
+
+	return parentPrefix + n.GoName
+}
+
 func (n *Node) FormatGoType(parentPrefix string) string {
 	if n == nil || n.Kind == "" {
 		return string(KindAny)
@@ -37,12 +44,7 @@ func (n *Node) FormatGoType(parentPrefix string) string {
 
 	switch n.Kind {
 	case KindObject:
-		name := n.GoName
-		if name == "" {
-			name = "Item"
-		}
-
-		return parentPrefix + name + "Props"
+		return n.TypePrefix(parentPrefix) + "Props"
 	case KindSlice:
 		if n.Elem == nil {
 			return "[]any"

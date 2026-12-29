@@ -1,3 +1,5 @@
+// Package propgen binds layered configuration to typed structs. Values come
+// from environment variables, then config files, then default struct tags.
 package propgen
 
 import (
@@ -20,6 +22,7 @@ type Validator interface {
 	Validate() error
 }
 
+// Option configures Load.
 type Option func(*options)
 
 type options struct {
@@ -30,6 +33,7 @@ type options struct {
 
 var defaultFiles = []string{"application.yaml", "application.yml"}
 
+// WithEnvPrefix sets the prefix of environment variable names. The default is APP.
 func WithEnvPrefix(prefix string) Option {
 	return func(o *options) { o.envPrefix = prefix }
 }
@@ -39,6 +43,7 @@ func WithFiles(paths ...string) Option {
 	return func(o *options) { o.files, o.filesSet = paths, true }
 }
 
+// Loader holds parsed config files and binds them, with environment overrides, to structs.
 type Loader struct {
 	k         *koanf.Koanf
 	envPrefix string
@@ -46,6 +51,7 @@ type Loader struct {
 
 var durationType = reflect.TypeOf(time.Duration(0))
 
+// NewLoader reads the given YAML files; later files override earlier ones.
 func NewLoader(envPrefix string, yamlPaths ...string) (*Loader, error) {
 	k := koanf.New(".")
 	for _, p := range yamlPaths {
@@ -59,6 +65,8 @@ func NewLoader(envPrefix string, yamlPaths ...string) (*Loader, error) {
 	}, nil
 }
 
+// Load reads the configuration into a new T, which must be a struct. Without
+// WithFiles it uses application.yaml or application.yml if one is present.
 func Load[T any](opts ...Option) (*T, error) {
 	cfg := options{envPrefix: "APP"}
 	for _, fn := range opts {
@@ -83,6 +91,8 @@ func findDefaultFile() []string {
 	return nil
 }
 
+// Bind fills a new T, which must be a struct, from the values under prefix. An
+// empty prefix binds the whole configuration.
 func Bind[T any](l *Loader, prefix string) (*T, error) {
 	var out T
 	rv := reflect.ValueOf(&out).Elem()
