@@ -7,13 +7,6 @@ import (
 	"time"
 )
 
-type BooleanStr = string
-
-const (
-	BooleanStrTrue  BooleanStr = "true"
-	BooleanStrFalse BooleanStr = "false"
-)
-
 type Kind string
 
 const (
@@ -27,28 +20,22 @@ const (
 	KindAny      Kind = "any"
 )
 
-const (
-	kindIntBase = 10
-	kindBitSize = 64
-)
-
 func InferScalarKind(raw string) Kind {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return KindString
 	}
 
-	if _, err := strconv.ParseInt(s, kindIntBase, kindBitSize); err == nil {
+	if _, err := strconv.ParseInt(s, 10, 64); err == nil {
 		return KindInt
 	}
 
-	if f, err := strconv.ParseFloat(s, kindBitSize);
-		err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+	if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		return KindFloat
 	}
 
-	if strings.EqualFold(s, BooleanStrTrue) ||
-		strings.EqualFold(s, BooleanStrFalse) {
+	if strings.EqualFold(s, "true") ||
+		strings.EqualFold(s, "false") {
 		return KindBool
 	}
 

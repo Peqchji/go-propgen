@@ -1,17 +1,14 @@
+// Package ir defines the format-neutral tree that parsers produce and the
+// generator consumes.
 package ir
 
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
-
-type Parser interface {
-	Parse(raw []byte) (*Node, error)
-}
-
 const (
-	RootKey    = "Config"
 	RootGoName = "Config"
 	RootKind   = KindObject
 )
@@ -30,6 +27,16 @@ type Node struct {
 	Children []*Node
 }
 
+// TypePrefix returns the prefix for the names of types nested in n. Slice items
+// have no name of their own, so they are called Item.
+func (n *Node) TypePrefix(parentPrefix string) string {
+	if n.GoName == "" {
+		return parentPrefix + "Item"
+	}
+
+	return parentPrefix + n.GoName
+}
+
 func (n *Node) FormatGoType(parentPrefix string) string {
 	if n == nil || n.Kind == "" {
 		return string(KindAny)
@@ -37,17 +44,12 @@ func (n *Node) FormatGoType(parentPrefix string) string {
 
 	switch n.Kind {
 	case KindObject:
-		name := n.GoName
-		if name == "" {
-			name = "Item"
-		}
-
-		return parentPrefix + name + "Props"
+		return n.TypePrefix(parentPrefix) + "Props"
 	case KindSlice:
 		if n.Elem == nil {
 			return "[]any"
 		}
-		
+
 		return "[]" + n.Elem.FormatGoType(parentPrefix+n.GoName)
 	default:
 		return string(n.Kind)
@@ -71,26 +73,51 @@ var goInitialisms = map[string]struct{}{
 	"url":   {},
 }
 
-// ASCII Text only, no emojis or special characters
-func ToPascalCase(s string) string {
-	parts := strings.FieldsFunc(s, func(r rune) bool {
-		return r == '-' || r == '_' || r == '.' || unicode.IsSpace(r)
-	})
+const unexportedPrefix = "X"
 
+func ToPascalCase(s string) string {
 	var b strings.Builder
-	for _, part := range parts {
-		if part == "" {
+	for _, word := range splitWords(s) {
+		lower := strings.ToLower(word)
+		if _, exists := goInitialisms[lower]; exists {
+			b.WriteString(strings.ToUpper(lower))
 			continue
 		}
 
-		lower := strings.ToLower(part)
-		if _, exists := goInitialisms[lower]; exists {
-			b.WriteString(strings.ToUpper(lower))
-		} else {
-			b.WriteString(strings.ToUpper(lower[:1]))
-			b.WriteString(lower[1:])
-		}
+		first, size := utf8.DecodeRuneInString(lower)
+		b.WriteRune(unicode.ToUpper(first))
+		b.WriteString(lower[size:])
 	}
 
-	return b.String()
+	name := b.String()
+	if first, _ := utf8.DecodeRuneInString(name); name != "" && !unicode.IsUpper(first) {
+		return unexportedPrefix + name
+	}
+
+	return name
+}
+
+// splitWords also splits camelCase: "maxConns" is max+Conns, "HTTPServer" is HTTP+Server.
+func splitWords(s string) []string {
+	var words []string
+
+	for _, part := range strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		runes := []rune(part)
+		start := 0
+		for i := 1; i < len(runes); i++ {
+			if !unicode.IsUpper(runes[i]) {
+				continue
+			}
+			endsAcronym := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if !unicode.IsUpper(runes[i-1]) || endsAcronym {
+				words = append(words, string(runes[start:i]))
+				start = i
+			}
+		}
+		words = append(words, string(runes[start:]))
+	}
+
+	return words
 }

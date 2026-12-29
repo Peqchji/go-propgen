@@ -23,6 +23,18 @@ func TestToPascalCase(t *testing.T) {
 		{"should convert dot notation with initialisms to pascal case", "my. url.host", "MyURLHost"},
 		{"should ignore empty parts", "my. .connection", "MyConnection"},
 		{"should return empty string for empty input", "", ""},
+		{"should split camel case", "maxConns", "MaxConns"},
+		{"should split camel case with initialisms", "dbUrl", "DBURL"},
+		{"should split acronym from next word", "HTTPServer", "HTTPServer"},
+		{"should split acronym from two letter word", "HTTPOk", "HTTPOk"},
+		{"should split before trailing acronym", "userID", "UserID"},
+		{"should split after first letter", "aBc", "ABc"},
+		{"should not split screaming snake case", "MAX_CONNS", "MaxConns"},
+		{"should prefix leading digit", "2fa", "X2fa"},
+		{"should split on characters invalid in identifiers", "a/b", "AB"},
+		{"should handle non-ascii letters", "\u00e9t\u00e9", "\u00c9t\u00e9"},
+		{"should prefix letters without case", "\u540d", "X\u540d"},
+		{"should return empty string without letters or digits", "**", ""},
 	}
 
 	for _, tc := range tests {
@@ -74,6 +86,11 @@ func TestFormatGoType(t *testing.T) {
 				Elem:   &ir.Node{Kind: ir.KindObject},
 			},
 			expected: "[]ServerUpstreamsItemProps",
+		},
+		{
+			name:     "should return any for node without kind",
+			node:     &ir.Node{GoName: "Port"},
+			expected: "any",
 		},
 		{
 			name:     "should safely return any for nil node",

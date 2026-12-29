@@ -1,17 +1,14 @@
+// Package parser reads config files into an ir tree.
 package parser
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/Peqchji/go-propgen/internal/ir"
 )
 
 const (
-	lineBreak         = "\n"
-	spaceSep          = " "
-	sliceDefaultSep   = ","
-	commentPrefix     = "#"
-	zeroLiteral       = "0"
 	directiveRequired = "@required"
 	directiveSecret   = "@secret"
 )
@@ -77,6 +74,9 @@ func mergeChildren(base, incoming []*ir.Node) []*ir.Node {
 		existing.Children = unified.Children
 		existing.Required = existing.Required || inc.Required
 		existing.Secret = existing.Secret || inc.Secret
+		if existing.Secret {
+			markSecret(&existing)
+		}
 		if existing.Comment == "" {
 			existing.Comment = inc.Comment
 		}
@@ -86,6 +86,41 @@ func mergeChildren(base, incoming []*ir.Node) []*ir.Node {
 	return merged
 }
 
+func markSecret(n *ir.Node) {
+	if n == nil {
+		return
+	}
+
+	n.Secret = true
+	markSecret(n.Elem)
+	for _, child := range n.Children {
+		markSecret(child)
+	}
+}
+
+// encodeListDefault falls back to JSON when splitting on commas wouldn't restore the items.
+func encodeListDefault(items []string) string {
+	joined := strings.Join(items, ",")
+
+	ambiguous := strings.HasPrefix(joined, "[")
+	for _, item := range items {
+		if item == "" || item != strings.TrimSpace(item) || strings.Contains(item, ",") {
+			ambiguous = true
+		}
+	}
+	if !ambiguous {
+		return joined
+	}
+
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		// Marshaling a []string can't fail.
+		panic(err)
+	}
+
+	return string(encoded)
+}
+
 func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 	var parts []string
 
@@ -93,9 +128,9 @@ func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 		if block == "" {
 			continue
 		}
-		for _, rawLine := range strings.Split(block, lineBreak) {
+		for _, rawLine := range strings.Split(block, "\n") {
 			line := strings.TrimSpace(rawLine)
-			line = strings.TrimLeft(line, commentPrefix)
+			line = strings.TrimLeft(line, "#")
 			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
@@ -105,18 +140,18 @@ func extractComment(blocks ...string) (doc string, required bool, secret bool) {
 				required = true
 				line = strings.ReplaceAll(line, directiveRequired, "")
 			}
-			
+
 			if strings.Contains(line, directiveSecret) {
 				secret = true
 				line = strings.ReplaceAll(line, directiveSecret, "")
 			}
 
-			clean := strings.Join(strings.Fields(line), spaceSep)
+			clean := strings.Join(strings.Fields(line), " ")
 			if clean != "" {
 				parts = append(parts, clean)
 			}
 		}
 	}
 
-	return strings.Join(parts, spaceSep), required, secret
+	return strings.Join(parts, " "), required, secret
 }

@@ -6,7 +6,7 @@ Config-centric Go struct generator and Spring Boot `@ConfigurationProperties`-st
 - **Multi-Format Codegen:** Generates idiomatic Go structs (`DSN`, `TLS`, `URL`, `time.Duration`, nested objects, and slices) from `.yaml`, `.json`, or `.env`.
 - **Comment Directives:** Annotate keys with `# @required` and `# @secret` directly in your config file.
 - **K8s-Safe Env Overrides:** Enforces an environment prefix (e.g., `APP_SERVER_PORT`) to prevent collisions with Kubernetes service variables.
-- **Fail-Fast Validation:** Checks required fields on startup and automatically runs `Validate() error` if implemented.
+- **Fail-Fast Validation:** Checks required fields on startup and automatically runs `Validate() error` on the config and any nested struct that implements it.
 
 ## Installation
 
@@ -75,6 +75,12 @@ APP_DATABASE_DSN="postgres://localhost:5432/app" APP_SERVER_PORT=9090 go run .
 ## Value Precedence & CLI Flags
 
 Values resolve in strict 3-layer order: **1. OS Environment (`<PREFIX>_*`)** -> **2. Config File(s)** -> **3. Generated Struct Default**.
+
+- A key that is `null` or has no value counts as not set.
+- `@required` fields must be given a non-empty value by the environment or a config file; they get no generated default.
+- `@secret` values are never written into the generated code or into load errors. On an object or list, `@secret` covers everything inside it.
+- Without `WithFiles`, `Load` uses `application.yaml` or `application.yml` if present, and otherwise only the environment and defaults. Files passed to `WithFiles` must exist.
+- Lists in environment variables are comma-separated, so their items can't contain commas.
 
 | Flag | Default | Description |
 |---|---|---|
